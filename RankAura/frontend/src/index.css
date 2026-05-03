@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Sora:wght@300;400;600;700&display=swap');
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg: #030305;
+  --gold: #FFB347;
+  --violet: #7B2FBE;
+  --cyan: #00D4FF;
+  --text: #F0F0F0;
+}
+
+html, body, #root {
+  width: 100%;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Sora', sans-serif;
+  overflow-x: hidden;
+}
+
+/* Hide native cursor for our custom magnetic cursor */
+body {
+  cursor: none;
+}
+
+a, button, input {
+  cursor: none;
+}
+
+/* Lusion style text utilities */
+.split-line {
+  overflow: hidden;
+}
+
+.text-stroke-gold {
+  -webkit-text-stroke: 1px rgba(255,179,71,0.5);
+  color: transparent;
+}
+.text-stroke-gold:hover {
+  color: var(--gold);
+}
+
+.glass-panel {
+  background: rgba(255,255,255,0.02);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255,255,255,0.05);
+}
+
+/* Magnetic link hover wrapper */
+.magnetic-wrap {
+  display: inline-block;
+}

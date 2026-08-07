@@ -8,6 +8,7 @@ const useProgressStore = create((set, get) => ({
     'system-design': { rank: 'Unranked', points: 0, solved: [], bookmarked: [] },
     frontend: { rank: 'Unranked', points: 0, solved: [], bookmarked: [] },
     backend: { rank: 'Unranked', points: 0, solved: [], bookmarked: [] },
+    battle: { rank: 'Unranked', points: 0, solved: [], bookmarked: [] },
   },
 
   toggleBookmark: (domainId, problemId) => set((state) => {
@@ -61,6 +62,24 @@ const useProgressStore = create((set, get) => ({
           points: newPoints,
           rank: newRank,
           solved: [...domainProgress.solved, problemId]
+        }
+      }
+    }
+  }),
+
+  // Handle battle point changes
+  updateBattlePoints: (pointsChange) => set((state) => {
+    const battleProgress = state.progress.battle || { rank: 'Unranked', points: 0, solved: [], bookmarked: [] }
+    const newPoints = Math.max(0, battleProgress.points + pointsChange) // Floor at 0
+    const newRank = get().getRankFromPoints(newPoints)
+
+    return {
+      progress: {
+        ...state.progress,
+        battle: {
+          ...battleProgress,
+          points: newPoints,
+          rank: newRank,
         }
       }
     }

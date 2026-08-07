@@ -1,14 +1,41 @@
-import React, { useMemo } from 'react'
-import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth'
+import React, { useMemo, useState } from 'react'
+import { signInWithPopup, signInWithRedirect, GoogleAuthProvider } from 'firebase/auth'
 import { auth } from '../lib/firebase'
 
 export default function Login() {
+  const [error, setError] = useState(null)
+  const [loading, setLoading] = useState(false)
+
   const handleGoogleLogin = async () => {
+    setError(null)
+    setLoading(true)
+    const provider = new GoogleAuthProvider()
+    
     try {
-      const provider = new GoogleAuthProvider()
+      // Try popup first (works on desktop browsers)
       await signInWithPopup(auth, provider)
-    } catch (error) {
-      console.error('Google sign-in error:', error)
+    } catch (popupError) {
+      console.warn('Popup sign-in failed, trying redirect...', popupError.code)
+      
+      // If popup was blocked or failed, fall back to full-page redirect
+      if (
+        popupError.code === 'auth/popup-blocked' ||
+        popupError.code === 'auth/popup-closed-by-user' ||
+        popupError.code === 'auth/cancelled-popup-request' ||
+        popupError.code === 'auth/internal-error'
+      ) {
+        try {
+          await signInWithRedirect(auth, provider)
+        } catch (redirectError) {
+          console.error('Redirect sign-in also failed:', redirectError)
+          setError('Authentication failed. Please try again.')
+          setLoading(false)
+        }
+      } else {
+        console.error('Google sign-in error:', popupError)
+        setError(popupError.message || 'Authentication failed.')
+        setLoading(false)
+      }
     }
   }
 

@@ -1,89 +1,191 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import gsap from 'gsap'
-import useScrollSync from '../hooks/useScrollSync'
 import HoverVideoCard from '../components/ui/HoverVideoCard'
 
 export default function SelectPath() {
   const navigate = useNavigate()
-  useScrollSync()
+  const [hoveredColor, setHoveredColor] = useState(null)
+  
+  const scrollContainerRef = useRef(null)
+  const cardsContainerRef = useRef(null)
+  const headerRef = useRef(null)
 
   useEffect(() => {
-    gsap.fromTo('.path-card', 
-      { y: 100, opacity: 0 },
-      { y: 0, opacity: 1, duration: 1, stagger: 0.2, ease: "power4.out" }
-    )
-    gsap.fromTo('.path-title',
-      { opacity: 0, scale: 0.9 },
-      { opacity: 1, scale: 1, duration: 2, ease: "power3.out" }
-    )
+    const ctx = gsap.context(() => {
+      // Header animation
+      gsap.fromTo(headerRef.current, 
+        { y: -30, opacity: 0 },
+        { y: 0, opacity: 1, duration: 1.2, ease: 'power4.out' }
+      )
+
+      // Cards entry stagger
+      if (cardsContainerRef.current) {
+        const cards = cardsContainerRef.current.children
+        gsap.fromTo(cards,
+          { y: 60, opacity: 0, scale: 0.95 },
+          {
+            y: 0,
+            opacity: 1,
+            scale: 1,
+            duration: 1.2,
+            stagger: 0.15,
+            ease: 'power4.out',
+            delay: 0.2
+          }
+        )
+      }
+    })
+    return () => ctx.revert()
   }, [])
 
   return (
-    <div style={{ 
-      width: '100vw', minHeight: '100vh', background: '#030305', 
-      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      padding: '50px', position: 'relative', overflow: 'hidden'
+    <div ref={scrollContainerRef} style={{ 
+      width: '100%', 
+      minHeight: '100vh', 
+      background: '#030305', 
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '80px 40px 60px 40px',
+      boxSizing: 'border-box',
+      overflow: 'hidden'
     }}>
-      
-      {/* Dynamic Background */}
+      {/* Dynamic Background Radial Aura Glow */}
       <div style={{
-        position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
-        width: '800px', height: '800px', background: 'radial-gradient(circle, rgba(123,47,190,0.1) 0%, rgba(3,3,5,1) 70%)',
-        zIndex: 0, pointerEvents: 'none'
+        position: 'absolute',
+        top: 0, left: 0, width: '100%', height: '100%',
+        background: hoveredColor 
+          ? `radial-gradient(circle at 50% 50%, ${hoveredColor}15 0%, transparent 70%)` 
+          : 'radial-gradient(circle at 50% 50%, rgba(255,255,255,0.01) 0%, transparent 70%)',
+        transition: 'background 0.8s ease',
+        zIndex: 1,
+        pointerEvents: 'none'
+      }} />
+      
+      {/* Global Noise Overlay */}
+      <div style={{
+        position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+        backgroundImage: 'url(/noise.png)', opacity: 0.05, mixBlendMode: 'overlay', zIndex: 10, pointerEvents: 'none'
+      }} />
+      
+      {/* Cinematic Vignette Overlay */}
+      <div style={{
+        position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+        background: 'radial-gradient(circle, transparent 50%, rgba(3,3,5,0.8) 100%)', zIndex: 11, pointerEvents: 'none'
       }} />
 
-      <h1 className="path-title" style={{ fontFamily: 'Bebas Neue', fontSize: '80px', color: '#fff', zIndex: 10, marginBottom: '60px', textAlign: 'center' }}>
-        CHOOSE YOUR <span style={{ color: '#00D4FF' }}>DESTINY</span>
-      </h1>
-
-      <div style={{ display: 'flex', gap: '30px', zIndex: 10, width: '100%', maxWidth: '1600px', justifyContent: 'center', padding: '0 40px' }}>
-        
-        {/* LogicLords Path */}
-        <div className="path-card" onClick={() => navigate('/dashboard')} style={{ flex: 1, maxWidth: '400px' }}>
-          <HoverVideoCard 
-            title="FOR THE LOGICLORDS" 
-            subtitle="STANDARD PORTAL"
-            color="#FFB347"
-            videoSrc="/section1.mp4"
-          />
-        </div>
-
-        {/* Warriors Path */}
-        <div className="path-card" onClick={() => navigate('/warriors')} style={{ flex: 1, maxWidth: '400px' }}>
-          <HoverVideoCard 
-            title="FOR THE WARRIORS" 
-            subtitle="HERO MODE"
-            color="#00D4FF"
-            videoSrc="/section2.mp4"
-          />
-        </div>
-
-        {/* Artists Path */}
-        <div className="path-card" onClick={() => navigate('/artists')} style={{ flex: 1, maxWidth: '400px' }}>
-          <HoverVideoCard 
-            title="FOR THE ARTISTS" 
-            subtitle="CREATIVE PORTAL"
-            color="#FF47A3"
-            videoSrc="/art.mp4"
-          />
-        </div>
-
-      </div>
-
+      {/* Back Button */}
       <button 
         onClick={() => navigate('/')}
         className="magnetic"
         style={{
-          marginTop: '60px', zIndex: 10,
-          background: 'transparent', color: 'rgba(255,255,255,0.4)',
+          position: 'absolute', top: '40px', left: '40px', zIndex: 100,
+          background: 'transparent', color: 'rgba(255,255,255,0.6)',
           border: 'none', fontFamily: 'Sora', fontSize: '14px', letterSpacing: '2px',
-          cursor: 'none'
+          cursor: 'none', pointerEvents: 'auto'
         }}
       >
         ← RETURN TO BASE
       </button>
 
+      {/* Header Section */}
+      <div ref={headerRef} style={{ textAlign: 'center', marginBottom: '50px', zIndex: 12 }}>
+        <h1 style={{ 
+          fontFamily: 'Bebas Neue', 
+          fontSize: 'clamp(50px, 6vw, 90px)', 
+          color: '#fff', 
+          margin: 0, 
+          textShadow: '0 0 40px rgba(255,255,255,0.1)', 
+          letterSpacing: '4px' 
+        }}>
+          CHOOSE YOUR <span style={{ color: '#FFB347' }}>DESTINY</span>
+        </h1>
+        <p style={{ 
+          fontFamily: 'Sora', 
+          fontSize: '13px', 
+          color: 'rgba(255,255,255,0.4)', 
+          letterSpacing: '6px', 
+          marginTop: '15px', 
+          textTransform: 'uppercase' 
+        }}>
+          Select a portal to descend into the arena
+        </p>
+      </div>
+
+      {/* Cards Grid */}
+      <div ref={cardsContainerRef} style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+        gap: '30px',
+        width: '100%',
+        maxWidth: '1400px',
+        zIndex: 12,
+        padding: '10px',
+        boxSizing: 'border-box'
+      }}>
+        {/* Card 1: LogicLords */}
+        <div 
+          onClick={() => navigate('/dashboard')} 
+          onMouseEnter={() => setHoveredColor('#FFB347')}
+          onMouseLeave={() => setHoveredColor(null)}
+          style={{ cursor: 'none' }}
+        >
+          <HoverVideoCard 
+            title="LOGICLORDS"
+            subtitle="THE STANDARD PORTAL"
+            videoSrc="/section1.mp4"
+            color="#FFB347"
+          />
+        </div>
+
+        {/* Card 2: Warriors */}
+        <div 
+          onClick={() => navigate('/warriors')} 
+          onMouseEnter={() => setHoveredColor('#00D4FF')}
+          onMouseLeave={() => setHoveredColor(null)}
+          style={{ cursor: 'none' }}
+        >
+          <HoverVideoCard 
+            title="WARRIORS"
+            subtitle="THE HERO MODE"
+            videoSrc="/section2.mp4"
+            color="#00D4FF"
+          />
+        </div>
+
+        {/* Card 3: Artists */}
+        <div 
+          onClick={() => navigate('/artists')} 
+          onMouseEnter={() => setHoveredColor('#FF47A3')}
+          onMouseLeave={() => setHoveredColor(null)}
+          style={{ cursor: 'none' }}
+        >
+          <HoverVideoCard 
+            title="ARTISTS"
+            subtitle="THE CREATIVE PORTAL"
+            videoSrc="/art.mp4"
+            color="#FF47A3"
+          />
+        </div>
+
+        {/* Card 4: Aura Battle */}
+        <div 
+          onClick={() => navigate('/battle')} 
+          onMouseEnter={() => setHoveredColor('#00FF66')}
+          onMouseLeave={() => setHoveredColor(null)}
+          style={{ cursor: 'none' }}
+        >
+          <HoverVideoCard 
+            title="AURA BATTLE"
+            subtitle="1V1 LIVE CODING DUEL"
+            videoSrc="/section1.mp4"
+            color="#00FF66"
+          />
+        </div>
+      </div>
     </div>
   )
 }

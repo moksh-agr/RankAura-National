@@ -1,8 +1,12 @@
 import { create } from 'zustand'
 
 const useUserStore = create((set) => ({
-  user: null,
-  loading: true,
+  user: {
+    displayName: 'CHAMPION',
+    rank: 'Elite',
+    level: 42,
+  },
+  loading: false,
   setUser: (user) => set({ user }),
   setLoading: (loading) => set({ loading }),
 }))

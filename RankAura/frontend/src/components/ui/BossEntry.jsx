@@ -149,6 +149,8 @@ export default function BossEntry() {
   useEffect(() => {
     if (phase !== 'INIT_CAMERA') return;
 
+    let cleared = false
+
     const bootCamera = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true })
@@ -169,13 +171,29 @@ export default function BossEntry() {
     
     // Give AI a moment to finish loading if it hasn't
     const checkAI = setInterval(() => {
-      if (handLandmarkerRef.current) {
+      if (handLandmarkerRef.current && !cleared) {
+        cleared = true
         clearInterval(checkAI)
         bootCamera()
       }
     }, 200)
 
-    return () => clearInterval(checkAI)
+    // SAFETY TIMEOUT: If MediaPipe takes too long (CDN failure, slow network),
+    // skip to DONE after 5 seconds to prevent the app from being stuck forever
+    const safetyTimeout = setTimeout(() => {
+      if (!cleared) {
+        cleared = true
+        clearInterval(checkAI)
+        console.warn('MediaPipe load timed out, skipping BossEntry')
+        setPhase('DONE')
+      }
+    }, 5000)
+
+    return () => {
+      cleared = true
+      clearInterval(checkAI)
+      clearTimeout(safetyTimeout)
+    }
   }, [phase])
 
   // Hand Tracking Loop

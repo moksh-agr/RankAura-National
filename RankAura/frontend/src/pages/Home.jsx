@@ -6,8 +6,6 @@ import useScrollSync from '../hooks/useScrollSync'
 import HeroScene from '../components/webgl/HeroScene'
 import SplitText from '../components/ui/SplitText'
 import useUserStore from '../store/userStore'
-import { auth } from '../lib/firebase'
-import { signOut } from 'firebase/auth'
 
 gsap.registerPlugin(ScrollTrigger)
 

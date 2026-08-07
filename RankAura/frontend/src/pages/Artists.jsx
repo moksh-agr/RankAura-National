@@ -43,11 +43,17 @@ export default function Artists() {
   
   const [isLoaded, setIsLoaded] = useState(false)
   const [selectedColor, setSelectedColor] = useState(COLORS[0])
-  const [mode, setMode] = useState('DRAW')
+  const [mode, setMode] = useState('IDLE') // Start with IDLE
   const [uploadedImage, setUploadedImage] = useState(null)
   
   const lastDrawPoint = useRef(null)
   const selectedColorRef = useRef(COLORS[0]) // Ref mirror for use inside rAF without re-creating callback
+  
+  // High-performance state tracking refs to throttle React renders
+  const streamWidthRef = useRef(1920)
+  const streamHeightRef = useRef(1080)
+  const currentModeRef = useRef('IDLE')
+  const currentColorRef = useRef(COLORS[0])
 
   useEffect(() => {
     let active = true
@@ -68,14 +74,34 @@ export default function Artists() {
         if (!active) return
         landmarkerRef.current = landmarker
 
-        // Init webcam at 60fps for maximum tracking responsiveness
-        const stream = await navigator.mediaDevices.getUserMedia({ 
-          video: { facingMode: 'user', width: 1280, height: 720, frameRate: { ideal: 60 } } 
-        })
-        if (videoRef.current) {
+        // Request 1080p high definition webcam stream (falling back to standard video if constraints are not supported)
+        let stream
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ 
+            video: { 
+              facingMode: 'user', 
+              width: { ideal: 1920 }, 
+              height: { ideal: 1080 },
+              frameRate: { ideal: 60 } 
+            } 
+          })
+        } catch (e) {
+          console.warn("HD getUserMedia failed, trying default fallback:", e)
+          stream = await navigator.mediaDevices.getUserMedia({ 
+            video: true 
+          })
+        }
+
+        // Recover exact settings from the stream track immediately
+        const track = stream ? stream.getVideoTracks()[0] : null
+        const settings = track ? track.getSettings() : {}
+        streamWidthRef.current = settings.width || 1280
+        streamHeightRef.current = settings.height || 720
+
+        if (videoRef.current && stream) {
           videoRef.current.srcObject = stream
           videoRef.current.onloadedmetadata = () => {
-            videoRef.current.play()
+            videoRef.current.play().catch(err => console.error("Video play failed:", err))
             setIsLoaded(true)
           }
         }
@@ -98,23 +124,66 @@ export default function Artists() {
     }
   }, [])
 
-  // Initialize hidden drawing canvas once display canvas is mounted
+  // Initialize canvases & handle dynamic window resizing
   useEffect(() => {
-    if (displayCanvasRef.current) {
+    if (!displayCanvasRef.current) return
+
+    const initCanvases = () => {
+      const w = window.innerWidth
+      const h = window.innerHeight
+
+      displayCanvasRef.current.width = w
+      displayCanvasRef.current.height = h
       displayCtxRef.current = displayCanvasRef.current.getContext('2d')
-      
-      // Create hidden persistent canvas for drawing strokes
-      const hiddenCanvas = document.createElement('canvas')
-      hiddenCanvas.width = displayCanvasRef.current.width
-      hiddenCanvas.height = displayCanvasRef.current.height
-      drawCtxRef.current = hiddenCanvas.getContext('2d')
-      // Flip context horizontally because webcam is mirrored
-      drawCtxRef.current.translate(hiddenCanvas.width, 0)
-      drawCtxRef.current.scale(-1, 1)
-      drawCtxRef.current.lineCap = 'round'
-      drawCtxRef.current.lineJoin = 'round'
-      
-      canvasRef.current = hiddenCanvas
+
+      // Create or resize hidden persistent canvas
+      if (!canvasRef.current) {
+        const hiddenCanvas = document.createElement('canvas')
+        hiddenCanvas.width = w
+        hiddenCanvas.height = h
+        const drawCtx = hiddenCanvas.getContext('2d')
+        drawCtx.translate(w, 0)
+        drawCtx.scale(-1, 1)
+        drawCtx.lineCap = 'round'
+        drawCtx.lineJoin = 'round'
+        drawCtxRef.current = drawCtx
+        canvasRef.current = hiddenCanvas
+      } else {
+        // Save current drawings
+        const tempCanvas = document.createElement('canvas')
+        tempCanvas.width = canvasRef.current.width
+        tempCanvas.height = canvasRef.current.height
+        const tempCtx = tempCanvas.getContext('2d')
+        tempCtx.drawImage(canvasRef.current, 0, 0)
+
+        // Resize and reset transform
+        canvasRef.current.width = w
+        canvasRef.current.height = h
+        const drawCtx = canvasRef.current.getContext('2d')
+        drawCtx.setTransform(1, 0, 0, 1, 0, 0)
+        drawCtx.translate(w, 0)
+        drawCtx.scale(-1, 1)
+        drawCtx.lineCap = 'round'
+        drawCtx.lineJoin = 'round'
+        drawCtxRef.current = drawCtx
+
+        // Redraw persistent strokes
+        drawCtx.save()
+        drawCtx.setTransform(1, 0, 0, 1, 0, 0)
+        drawCtx.drawImage(tempCanvas, 0, 0, w, h)
+        drawCtx.restore()
+      }
+    }
+
+    initCanvases()
+
+    const handleResize = () => {
+      initCanvases()
+    }
+
+    window.addEventListener('resize', handleResize)
+    return () => {
+      window.removeEventListener('resize', handleResize)
     }
   }, [])
 
@@ -133,6 +202,28 @@ export default function Artists() {
     const drawCtx = drawCtxRef.current
     const currentColor = selectedColorRef.current
 
+    // Video aspect ratio cover calculation
+    const videoWidth = video.videoWidth || streamWidthRef.current || 1280
+    const videoHeight = video.videoHeight || streamHeightRef.current || 720
+    const canvasWidth = displayCanvas.width
+    const canvasHeight = displayCanvas.height
+
+    const videoRatio = videoWidth / videoHeight
+    const canvasRatio = canvasWidth / canvasHeight
+
+    let drawWidth, drawHeight, xOffset, yOffset
+    if (canvasRatio > videoRatio) {
+      drawWidth = canvasWidth
+      drawHeight = canvasWidth / videoRatio
+      xOffset = 0
+      yOffset = (canvasHeight - drawHeight) / 2
+    } else {
+      drawWidth = canvasHeight * videoRatio
+      drawHeight = canvasHeight
+      xOffset = (canvasWidth - drawWidth) / 2
+      yOffset = 0
+    }
+
     // Run MediaPipe detection ONLY on new video frames
     if (video.currentTime !== lastVideoTimeRef.current) {
       lastVideoTimeRef.current = video.currentTime
@@ -147,32 +238,31 @@ export default function Artists() {
 
     // --- RENDER EVERY FRAME (even between video frames) using cached hand data ---
     // 1. Clear display
-    displayCtx.clearRect(0, 0, displayCanvas.width, displayCanvas.height)
+    displayCtx.clearRect(0, 0, canvasWidth, canvasHeight)
 
-    // 2. Draw webcam feed (mirrored)
+    // 2. Draw webcam feed (mirrored and cover fit to prevent compression)
     displayCtx.save()
-    displayCtx.translate(displayCanvas.width, 0)
+    displayCtx.translate(canvasWidth, 0)
     displayCtx.scale(-1, 1)
-    displayCtx.drawImage(video, 0, 0, displayCanvas.width, displayCanvas.height)
+    displayCtx.drawImage(video, xOffset, yOffset, drawWidth, drawHeight)
     displayCtx.restore()
 
     // 3. Draw uploaded image if exists
     if (uploadedImage) {
-      const canvasRatio = displayCanvas.width / displayCanvas.height
       const imgRatio = uploadedImage.width / uploadedImage.height
-      let drawWidth, drawHeight, offsetX, offsetY
+      let imgDrawWidth, imgDrawHeight, imgOffsetX, imgOffsetY
       if (imgRatio > canvasRatio) {
-        drawHeight = displayCanvas.height
-        drawWidth = uploadedImage.width * (displayCanvas.height / uploadedImage.height)
-        offsetX = (displayCanvas.width - drawWidth) / 2
-        offsetY = 0
+        imgDrawHeight = canvasHeight
+        imgDrawWidth = uploadedImage.width * (canvasHeight / uploadedImage.height)
+        imgOffsetX = (canvasWidth - imgDrawWidth) / 2
+        imgOffsetY = 0
       } else {
-        drawWidth = displayCanvas.width
-        drawHeight = uploadedImage.height * (displayCanvas.width / uploadedImage.width)
-        offsetX = 0
-        offsetY = (displayCanvas.height - drawHeight) / 2
+        imgDrawWidth = canvasWidth
+        imgDrawHeight = uploadedImage.height * (canvasWidth / uploadedImage.width)
+        imgOffsetX = 0
+        imgOffsetY = (canvasHeight - imgDrawHeight) / 2
       }
-      displayCtx.drawImage(uploadedImage, offsetX, offsetY, drawWidth, drawHeight)
+      displayCtx.drawImage(uploadedImage, imgOffsetX, imgOffsetY, imgDrawWidth, imgDrawHeight)
     }
 
     // 4. Draw persistent canvas
@@ -184,15 +274,19 @@ export default function Artists() {
       const states = getFingerStates(hand)
       const mainFingersUp = (states.index ? 1 : 0) + (states.middle ? 1 : 0) + (states.ring ? 1 : 0) + (states.pinky ? 1 : 0)
       
-      const rawX = hand[8].x * displayCanvas.width
-      const rawY = hand[8].y * displayCanvas.height
+      // Map hand landmarks from video coordinates to cover fit canvas space
+      const rawX = xOffset + hand[8].x * drawWidth
+      const rawY = yOffset + hand[8].y * drawHeight
 
       // --- PRIORITY-BASED GESTURE ENGINE ---
       // ERASE (highest priority): All 4 main fingers + thumb
       if (mainFingersUp >= 4 && states.thumb) {
-        setMode('ERASE')
-        const palmRawX = hand[9].x * displayCanvas.width
-        const palmRawY = hand[9].y * displayCanvas.height
+        if (currentModeRef.current !== 'ERASE') {
+          currentModeRef.current = 'ERASE'
+          setMode('ERASE')
+        }
+        const palmRawX = xOffset + hand[9].x * drawWidth
+        const palmRawY = yOffset + hand[9].y * drawHeight
         
         drawCtx.save()
         drawCtx.globalCompositeOperation = 'destination-out'
@@ -203,7 +297,7 @@ export default function Artists() {
         
         lastDrawPoint.current = null
         
-        const mirroredPalmX = (1 - hand[9].x) * displayCanvas.width
+        const mirroredPalmX = canvasWidth - palmRawX
         displayCtx.beginPath()
         displayCtx.arc(mirroredPalmX, palmRawY, 60, 0, Math.PI * 2)
         displayCtx.fillStyle = 'rgba(255, 255, 255, 0.9)'
@@ -214,11 +308,14 @@ export default function Artists() {
 
       // COLOR WHEEL: Exactly 3 main fingers, pinky DOWN
       } else if (mainFingersUp === 3 && states.index && states.middle && states.ring && !states.pinky) {
-        setMode('COLOR')
+        if (currentModeRef.current !== 'COLOR') {
+          currentModeRef.current = 'COLOR'
+          setMode('COLOR')
+        }
         lastDrawPoint.current = null
         
-        const centerX = displayCanvas.width / 2
-        const centerY = displayCanvas.height / 2
+        const centerX = canvasWidth / 2
+        const centerY = canvasHeight / 2
         
         displayCtx.save()
         const radius = 220
@@ -237,10 +334,11 @@ export default function Artists() {
           displayCtx.fillStyle = gradient
           displayCtx.fill()
         } else {
-          for (let angle = 0; angle < 360; angle += 0.5) {
+          // Optimized step angle to prevent major browser lag on fallback
+          for (let angle = 0; angle < 360; angle += 2) {
             displayCtx.beginPath()
             displayCtx.moveTo(centerX, centerY)
-            displayCtx.arc(centerX, centerY, radius, (angle * Math.PI) / 180, ((angle + 1) * Math.PI) / 180)
+            displayCtx.arc(centerX, centerY, radius, (angle * Math.PI) / 180, ((angle + 2) * Math.PI) / 180)
             displayCtx.fillStyle = `hsl(${angle}, 100%, 50%)`
             displayCtx.fill()
           }
@@ -257,7 +355,7 @@ export default function Artists() {
         displayCtx.lineWidth = 4
         displayCtx.stroke()
         
-        const mirroredTipX = (1 - hand[8].x) * displayCanvas.width
+        const mirroredTipX = canvasWidth - rawX
         const dx = mirroredTipX - centerX
         const dy = rawY - centerY
         const angleRad = Math.atan2(dy, dx)
@@ -265,7 +363,11 @@ export default function Artists() {
         if (angleDeg < 0) angleDeg += 360
         const selectedHue = Math.floor(angleDeg)
         const newColor = `hsl(${selectedHue}, 100%, 50%)`
-        setSelectedColor(newColor)
+        
+        if (currentColorRef.current !== newColor) {
+          currentColorRef.current = newColor
+          setSelectedColor(newColor)
+        }
         
         displayCtx.restore()
         
@@ -279,9 +381,16 @@ export default function Artists() {
 
       // DRAW (generous catch-all): As long as index finger is UP, we draw.
       } else if (states.index) {
-        setMode('DRAW')
+        if (currentModeRef.current !== 'DRAW') {
+          currentModeRef.current = 'DRAW'
+          setMode('DRAW')
+        }
         
-        const palmSize = Math.hypot((hand[9].x - hand[0].x) * displayCanvas.width, (hand[9].y - hand[0].y) * displayCanvas.height)
+        const palmX0 = xOffset + hand[0].x * drawWidth
+        const palmY0 = yOffset + hand[0].y * drawHeight
+        const palmX9 = xOffset + hand[9].x * drawWidth
+        const palmY9 = yOffset + hand[9].y * drawHeight
+        const palmSize = Math.hypot(palmX9 - palmX0, palmY9 - palmY0)
         const dynamicThickness = Math.max(4, Math.min(80, palmSize / 4))
         
         if (lastDrawPoint.current) {
@@ -302,19 +411,25 @@ export default function Artists() {
           lastDrawPoint.current = { x: rawX, y: rawY }
         }
         
-        const mirroredTipX = (1 - hand[8].x) * displayCanvas.width
+        const mirroredTipX = canvasWidth - rawX
         displayCtx.beginPath()
         displayCtx.arc(mirroredTipX, rawY, Math.max(5, dynamicThickness / 2), 0, Math.PI * 2)
         displayCtx.fillStyle = currentColor
         displayCtx.fill()
 
       } else {
-        setMode('IDLE')
+        if (currentModeRef.current !== 'IDLE') {
+          currentModeRef.current = 'IDLE'
+          setMode('IDLE')
+        }
         lastDrawPoint.current = null
       }
     } else {
       lastDrawPoint.current = null
-      setMode('IDLE')
+      if (currentModeRef.current !== 'IDLE') {
+        currentModeRef.current = 'IDLE'
+        setMode('IDLE')
+      }
     }
 
     requestRef.current = requestAnimationFrame(renderLoop)
@@ -350,7 +465,13 @@ export default function Artists() {
       {/* Hidden Video Feed for ML */}
       <video 
         ref={videoRef} 
-        style={{ display: 'none' }} 
+        style={{ 
+          position: 'absolute',
+          width: '1px',
+          height: '1px',
+          opacity: 0,
+          pointerEvents: 'none'
+        }} 
         playsInline 
       />
 
@@ -375,11 +496,19 @@ export default function Artists() {
       </nav>
 
       {/* Main Canvas Container */}
-      <div style={{ position: 'relative', width: '1280px', height: '720px', borderRadius: '24px', overflow: 'hidden', boxShadow: `0 0 50px ${selectedColor}40` }}>
+      <div style={{ 
+        position: 'absolute', 
+        top: 0, 
+        left: 0, 
+        width: '100vw', 
+        height: '100vh', 
+        overflow: 'hidden',
+        zIndex: 1
+      }}>
         <canvas
           ref={displayCanvasRef}
-          width={1280}
-          height={720}
+          width={window.innerWidth}
+          height={window.innerHeight}
           style={{ width: '100%', height: '100%' }}
         />
         
@@ -387,7 +516,8 @@ export default function Artists() {
           <div style={{
             position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
             background: 'rgba(3,3,5,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontFamily: 'Bebas Neue', fontSize: '48px', color: '#FF47A3', letterSpacing: '4px'
+            fontFamily: 'Bebas Neue', fontSize: '48px', color: '#FF47A3', letterSpacing: '4px',
+            zIndex: 2
           }}>
             INITIALIZING CREATIVE ENGINE...
           </div>
@@ -398,7 +528,8 @@ export default function Artists() {
       <div style={{
         position: 'absolute', bottom: '40px', left: '50%', transform: 'translateX(-50%)',
         display: 'flex', gap: '40px', background: 'rgba(255,255,255,0.05)', padding: '20px 40px',
-        borderRadius: '50px', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)'
+        borderRadius: '50px', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)',
+        zIndex: 10
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px' }}>
           <span style={{ fontFamily: 'Bebas Neue', fontSize: '24px', color: mode === 'DRAW' ? '#FF47A3' : '#fff' }}>1 FINGER</span>
@@ -445,3 +576,4 @@ export default function Artists() {
     </div>
   )
 }
+
